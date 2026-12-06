@@ -36,3 +36,9 @@ test('capacity date rolls over in Tehran, not server UTC',()=>{
 });
 
  test('tracking accepts Persian daily numbers and retains legacy codes',()=>{assert.equal(trackingSchema.parse({trackingCode:'۱۴۰۵۰۸۰۸-۰۰۰۱',mobile:'۰۹۱۲۳۴۵۶۷۸۹'}).trackingCode,'14050808-0001');});
+
+
+test('checkout accepts an address and map destination without any delivery zone',()=>{
+ const {zoneId:legacyZone,...recipient}=checkout;
+ assert.equal(checkoutSchema.safeParse({...recipient,destination:{lat:35.7,lng:51.4}}).success,true);
+});

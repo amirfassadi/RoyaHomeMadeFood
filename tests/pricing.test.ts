@@ -49,7 +49,7 @@ test('foreign invoice snapshots reject tampering and stale rates, survive reload
  const items=[{productId:'demo-platter',quantity:1}],zone={id:'test-zone',feeToman:50000};
  const details:DemoDetails={name:'Test recipient',mobile:'09123456789',address:'A complete test delivery address',notes:'',buyerEmail:'buyer@example.com',country:'DE',zoneId:zone.id,deliveryAt:'2026-10-22T10:30:00Z',deliverySlot:'14–18',method:'PAYPAL'};
  const q=quoteDemo(demoCatalog,items,zone,'ROYA10','DE',now,snapshot());
- assert.equal(q.pricing!.totalMinor,683);
+ assert.equal(q.pricing!.totalMinor,643);
  const order=makeDemoOrder(demoCatalog,items,details,q,now,'123e4567-e89b-42d3-a456-426614174000');
  assert.deepEqual(parseDemoOrders(JSON.stringify([order]))[0].quote.pricing,q.pricing);
  const changed=pricingSnapshot('DE',rates,{...policy,feeBps:900},now.getTime())!;

@@ -197,8 +197,8 @@ model Order {
   address                    String         @db.Text
   city                       String
   deliveryNotes              String?        @db.Text
-  deliveryZoneId             String
-  deliveryZone               DeliveryZone   @relation(fields: [deliveryZoneId], references: [id], onDelete: Restrict)
+  deliveryZoneId             String?
+  deliveryZone               DeliveryZone?  @relation(fields: [deliveryZoneId], references: [id], onDelete: Restrict)
   deliveryZoneNameSnapshot    String
   status                     OrderStatus    @default(PENDING)
   paymentMethod              PaymentMethod
@@ -490,7 +490,7 @@ model CustomerAddress {
  title String @db.VarChar(50)
  recipientName String @db.VarChar(100)
  mobile String @db.VarChar(16)
- zoneId String @db.VarChar(100)
+ zoneId String? @db.VarChar(100)
  address String @db.VarChar(1000)
  latitude Float?
  longitude Float?

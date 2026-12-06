@@ -1,3 +1,4 @@
+import {shippingPaymentMode} from '@/lib/validation/shipping';
 import {optionalCustomer} from '@/lib/server/customer-session';
 import {domesticCheckoutSchema} from '@/lib/validation/checkout';
 import {readShopBody,mobileLimit,json,failure,ShopError} from '@/lib/server/shop-http';
@@ -20,5 +21,5 @@ export async function POST(request:Request){try{
   order=await getDb().order.findUniqueOrThrow({where:{id:order.id}});
   let paymentUrl=null;
   if(order.paymentMethod==='ZARINPAL')try{paymentUrl=await initiatePayment(order.id);}catch{/* Order is saved; tracking recovers uncertain payment initiation. */}
-  return json({status:order.status,reservationExpiresAt:order.reservationExpiresAt?.toISOString()??null,reservationExpiredAt:order.reservationExpiredAt?.toISOString()??null,refundRequired:order.refundRequired,invoiceNumber:order.invoiceNumber,paymentReference:order.paymentReference,bankTransfer:order.paymentMethod==='BANK_TRANSFER'&&order.status!=='CANCELLED'&&order.paymentStatus!=='PAID'?await bankTransferDetails(order.bankTransferSnapshot):null,trackingCode:order.trackingCode,totalToman:order.totalToman,estimatedDeliveryAt:order.paymentStatus==='PAID'&&order.status!=='CANCELLED'?order.estimatedDeliveryAt.toISOString():null,paymentMethod:order.paymentMethod,paymentStatus:order.paymentStatus,paymentUrl},201);
+  return json({shippingPayment:shippingPaymentMode(order.shippingSnapshot),status:order.status,reservationExpiresAt:order.reservationExpiresAt?.toISOString()??null,reservationExpiredAt:order.reservationExpiredAt?.toISOString()??null,refundRequired:order.refundRequired,invoiceNumber:order.invoiceNumber,paymentReference:order.paymentReference,bankTransfer:order.paymentMethod==='BANK_TRANSFER'&&order.status!=='CANCELLED'&&order.paymentStatus!=='PAID'?await bankTransferDetails(order.bankTransferSnapshot):null,trackingCode:order.trackingCode,totalToman:order.totalToman,estimatedDeliveryAt:order.paymentStatus==='PAID'&&order.status!=='CANCELLED'?order.estimatedDeliveryAt.toISOString():null,paymentMethod:order.paymentMethod,paymentStatus:order.paymentStatus,paymentUrl},201);
 }catch(e){return failure(e);}}

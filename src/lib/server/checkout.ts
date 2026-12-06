@@ -1,5 +1,4 @@
 import {shippingSettingsSchema,defaultShippingSettings} from '@/lib/validation/shipping';
-import {alopeykQuote} from './alopeyk';
 import 'server-only';
 import {createHash, randomBytes} from 'node:crypto';
 import {Prisma} from '@/generated/prisma/client';
@@ -20,9 +19,6 @@ export async function calculateQuote(tx: Tx, input: QuoteInput, reserve=false, n
   if(reserve) for(const id of ids) await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id"=${id} FOR UPDATE`;
   const products=await tx.product.findMany({where:{id:{in:ids},active:true,category:{active:true}}});
   if(products.length!==ids.length)throw new ShopError('PRODUCT_CHANGED',409);
-  if(reserve) await tx.$queryRaw`SELECT "id" FROM "DeliveryZone" WHERE "id"=${input.zoneId} FOR SHARE`;
-  const zone=await tx.deliveryZone.findFirst({where:{id:input.zoneId,active:true}});
-  if(!zone)throw new ShopError('ZONE_CHANGED',409);
   const day=capacityDay(now);
   const items=[];
   for(const entry of input.items){
@@ -42,14 +38,14 @@ export async function calculateQuote(tx: Tx, input: QuoteInput, reserve=false, n
   const discountToman=discount?discountAmount(subtotalToman,discount):0;
   const setting=await tx.setting.findUnique({where:{key:'shipping'}});
   const config=setting?shippingSettingsSchema.parse(setting.value):defaultShippingSettings;
-  if(config.enabled&&(!config.senderName||!config.senderPhone||config.originAddress.length<10))throw new ShopError('DELIVERY_UNAVAILABLE',503);
-  const shipping=config.enabled?{...await alopeykQuote(config,input.destination),shippingOrigin:config.origin}:{deliveryFeeToman:zone.feeToman};
-  if(reserve && 'deliveryTestMode' in shipping && shipping.deliveryTestMode)throw new ShopError('DELIVERY_UNAVAILABLE',503);
+  if(!input.destination)throw new ShopError('DELIVERY_LOCATION_REQUIRED');
+  // Freight is paid to the courier at destination, outside the product payment.
+  const shipping={deliveryFeeToman:0,shippingPayment:'RECIPIENT_COD' as const,deliveryProvider:config.enabled?'ALOPEYK' as const:'MANUAL' as const,shippingOrigin:config.enabled?config.origin:undefined};
   const totalToman=checkedMoney(subtotalToman-discountToman+shipping.deliveryFeeToman);
-  return {items,zone,discount,day,subtotalToman,discountToman,...shipping,totalToman,longestPreparationMinutes:Math.max(...items.map(i=>i.preparationMinutes)),estimatedDeliveryAt:estimateDelivery(now,items.map(i=>i.preparationMinutes),zone.deliveryMinutes)};
+  return {items,discount,day,subtotalToman,discountToman,...shipping,totalToman,longestPreparationMinutes:Math.max(...items.map(i=>i.preparationMinutes)),estimatedDeliveryAt:estimateDelivery(now,items.map(i=>i.preparationMinutes),0)};
 }
 export function publicQuote(q: Awaited<ReturnType<typeof calculateQuote>>) {
-  return {...('deliveryProvider' in q?{deliveryProvider:q.deliveryProvider,deliveryTestMode:q.deliveryTestMode}:{}),subtotalToman:q.subtotalToman,discountToman:q.discountToman,deliveryFeeToman:q.deliveryFeeToman,totalToman:q.totalToman,estimatedDeliveryAt:q.estimatedDeliveryAt.toISOString()};
+  return {deliveryProvider:q.deliveryProvider,shippingPayment:q.shippingPayment,subtotalToman:q.subtotalToman,discountToman:q.discountToman,deliveryFeeToman:q.deliveryFeeToman,totalToman:q.totalToman,estimatedDeliveryAt:q.estimatedDeliveryAt.toISOString()};
 }
 export async function placeOrder(input: CheckoutInput,customer?:{id:string;mobile:string;sessionVersion:number}|null) {
   const crypto=input.paymentMethod==='BTCPAY'?cryptoConfig():null;
@@ -89,6 +85,6 @@ export async function placeOrder(input: CheckoutInput,customer?:{id:string;mobil
     const trackingCode=`${date}-${String(sequence.last).padStart(4,'0')}`;
     const invoiceNumber=trackingCode;
     const paymentReference=trackingCode.replace('-','');
-    return tx.order.create({data:{reservationExpiresAt:new Date(now.getTime()+3600000),...(bankTransfer?{bankTransferSnapshot:{accounts:bankTransfer.accounts}}:{}),invoiceNumber,paymentReference,trackingCode,idempotencyKey:input.idempotencyKey,requestFingerprint:fingerprint,locale:input.locale,capacityDay:q.day,userId,customerName:input.name,mobile:input.mobile,address:input.address,city:q.zone.cityFa,deliveryNotes:input.notes,deliveryZoneId:q.zone.id,deliveryZoneNameSnapshot:q.zone.nameFa,paymentMethod:input.paymentMethod,buyerEmail:crypto?input.buyerEmail:undefined,paymentStatus:'PENDING',subtotalToman:q.subtotalToman,discountToman:q.discountToman,deliveryFeeToman:q.deliveryFeeToman,shippingSnapshot:'deliveryProvider' in q?{provider:q.deliveryProvider,courierFeeToman:q.courierFeeToman,markupToman:q.shippingMarkupToman,markupPercent:q.shippingMarkupPercent,origin:q.shippingOrigin,destination:input.destination,quotedAt:now.toISOString()}:undefined,totalToman:q.totalToman,discountCodeId:q.discount?.id,discountCodeSnapshot:q.discount?.code,longestPreparationMinutes:q.longestPreparationMinutes,zoneDeliveryMinutes:q.zone.deliveryMinutes,estimatedDeliveryAt:q.estimatedDeliveryAt,...(crypto&&foreign?{cryptoPayment:{create:{amountUsdCents:foreign.amountUsdCents,tomanPerUsd:crypto.rate,rateExpiresAt:new Date(crypto.expires),storeId:crypto.store,gatewayOrigin:crypto.url}}}:{}),items:{create:q.items},statusHistory:{create:{status:'PENDING'}},...(gateway?{paymentAttempts:{create:{amountToman:q.totalToman,callbackNonce:randomBytes(32).toString('hex'),merchantId:gateway.merchantId,sandbox:gateway.sandbox}}}:{})}});
+    return tx.order.create({data:{reservationExpiresAt:new Date(now.getTime()+3600000),...(bankTransfer?{bankTransferSnapshot:{accounts:bankTransfer.accounts}}:{}),invoiceNumber,paymentReference,trackingCode,idempotencyKey:input.idempotencyKey,requestFingerprint:fingerprint,locale:input.locale,capacityDay:q.day,userId,customerName:input.name,mobile:input.mobile,address:input.address,city:'',deliveryNotes:input.notes,deliveryZoneId:null,deliveryZoneNameSnapshot:'',paymentMethod:input.paymentMethod,buyerEmail:crypto?input.buyerEmail:undefined,paymentStatus:'PENDING',subtotalToman:q.subtotalToman,discountToman:q.discountToman,deliveryFeeToman:q.deliveryFeeToman,shippingSnapshot:{provider:q.deliveryProvider,paymentMode:q.shippingPayment,courierFeeToman:0,markupToman:0,markupPercent:0,...(q.shippingOrigin?{origin:q.shippingOrigin}:{}),destination:input.destination!,quotedAt:now.toISOString()},totalToman:q.totalToman,discountCodeId:q.discount?.id,discountCodeSnapshot:q.discount?.code,longestPreparationMinutes:q.longestPreparationMinutes,zoneDeliveryMinutes:0,estimatedDeliveryAt:q.estimatedDeliveryAt,...(crypto&&foreign?{cryptoPayment:{create:{amountUsdCents:foreign.amountUsdCents,tomanPerUsd:crypto.rate,rateExpiresAt:new Date(crypto.expires),storeId:crypto.store,gatewayOrigin:crypto.url}}}:{}),items:{create:q.items},statusHistory:{create:{status:'PENDING'}},...(gateway?{paymentAttempts:{create:{amountToman:q.totalToman,callbackNonce:randomBytes(32).toString('hex'),merchantId:gateway.merchantId,sandbox:gateway.sandbox}}}:{})}});
   },{maxWait:10000,timeout:15000});
 }

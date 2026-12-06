@@ -1,3 +1,4 @@
+import {shippingPaymentMode} from '@/lib/validation/shipping';
 import {optionalCustomer} from '@/lib/server/customer-session';
 import {internationalCheckoutSchema} from '@/lib/validation/checkout';
 import {readShopBody,mobileLimit,json,failure,ShopError} from '@/lib/server/shop-http';
@@ -17,5 +18,5 @@ export async function POST(request:Request){try{
  let order;try{order=await placeOrder(input,orderCustomer);}catch(error){if(error instanceof ShopError&&['MOBILE_VERIFICATION_REQUIRED','MOBILE_VERIFICATION_UNAVAILABLE'].includes(error.code))return json({error:error.code,checkoutNotStarted:true},error.status);throw error;}
  await expireOrderReservation(order.id);order=await getDb().order.findUniqueOrThrow({where:{id:order.id}});let paymentUrl=null;try{paymentUrl=await initiateCrypto(order.id);}catch{}
  const p=await getDb().cryptoPayment.findUniqueOrThrow({where:{orderId:order.id}});
- return json({status:order.status,reservationExpiresAt:order.reservationExpiresAt?.toISOString()??null,reservationExpiredAt:order.reservationExpiredAt?.toISOString()??null,refundRequired:order.refundRequired,trackingCode:order.trackingCode,totalToman:order.totalToman,amountUsdCents:p.amountUsdCents,estimatedDeliveryAt:order.paymentStatus==='PAID'&&order.status!=='CANCELLED'?order.estimatedDeliveryAt.toISOString():null,paymentMethod:order.paymentMethod,paymentStatus:order.paymentStatus,paymentUrl},201);
+ return json({shippingPayment:shippingPaymentMode(order.shippingSnapshot),status:order.status,reservationExpiresAt:order.reservationExpiresAt?.toISOString()??null,reservationExpiredAt:order.reservationExpiredAt?.toISOString()??null,refundRequired:order.refundRequired,trackingCode:order.trackingCode,totalToman:order.totalToman,amountUsdCents:p.amountUsdCents,estimatedDeliveryAt:order.paymentStatus==='PAID'&&order.status!=='CANCELLED'?order.estimatedDeliveryAt.toISOString():null,paymentMethod:order.paymentMethod,paymentStatus:order.paymentStatus,paymentUrl},201);
 }catch(e){return failure(e);}}
