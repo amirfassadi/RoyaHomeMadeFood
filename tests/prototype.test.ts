@@ -11,8 +11,8 @@ test('country preview keeps domestic methods in Iran and limits PayPal to suppor
  for(const country of ['IR','DE','TR','AE','US','CA','OTHER']){assert.equal(demoPaymentAllowed(country,'PAYPAL'),['DE','AE','US','CA'].includes(country));assert.equal(demoPaymentAllowed(country,'CASH'),country==='IR');assert.equal(demoPaymentAllowed(country,'DOMESTIC_CARD'),country==='IR');assert.equal(demoPaymentAllowed(country,'USDC_BSC'),country!=='IR');assert.equal(demoPaymentAllowed(country,'BTC_LIGHTNING'),country!=='IR');}
 });
 test('quotes use sample catalog, valid quantities, discount cap and integer USD cents',()=>{
- assert.deepEqual([quote().subtotalToman,quote().totalToman,quote().amountUsdCents],[850000,900000,900]);
- assert.equal(quote('DE','roya10').discountToman,85000);assert.equal(quote('DE','ROYA10').amountUsdCents,815);
+ assert.deepEqual([quote().subtotalToman,quote().totalToman,quote().amountUsdCents],[850000,850000,850]);
+ assert.equal(quote('DE','roya10').discountToman,85000);assert.equal(quote('DE','ROYA10').amountUsdCents,765);
  assert.equal(quoteDemo(demoCatalog,[{productId:'demo-platter',quantity:2}],zone,'ROYA10','DE',now).discountToman,100000);
  assert.throws(()=>quoteDemo({...demoCatalog,isDemo:false},items,zone,'','DE',now),/DEMO_ONLY/);
  assert.throws(()=>quoteDemo(demoCatalog,[{productId:'demo-platter',quantity:6}],zone,'','DE',now),/QUANTITY/);
@@ -55,4 +55,13 @@ test('fulfilment transitions respect payment state and cannot be reordered',()=>
 test('browser order storage is bounded, deduplicated, reloadable and resilient to malformed data',()=>{
  const order=create(),paid=settleDemoOrder(order,'SIMULATED_PAID',now);const saved=upsertDemoOrder([order],paid);assert.equal(saved.length,1);assert.equal(saved[0].paymentState,'SIMULATED_PAID');assert.deepEqual(parseDemoOrders(JSON.stringify(saved)),saved);assert.deepEqual(parseDemoOrders('invalid'),[]);assert.deepEqual(parseDemoOrders('{"not":"an order"}'),[]);assert.deepEqual(parseDemoOrders('[{}]'),[]);
  assert.equal(upsertDemoOrder(Array.from({length:60},(_,i)=>({...order,id:String(i)})),paid).length,50);
+});
+
+
+test('new sample checkout needs no delivery area and retains address and map coordinates',()=>{
+ const {zoneId:legacyZone,...recipient}=details;
+ const q=quoteDemo(demoCatalog,items,null,'','IR',now);
+ const order=makeDemoOrder(demoCatalog,items,{...recipient,country:'IR',method:'BANK_TRANSFER',buyerEmail:'',destination:{lat:35.7,lng:51.4}},q,now);
+ assert.equal(order.details.zoneId,undefined);assert.deepEqual(order.details.destination,{lat:35.7,lng:51.4});
+ assert.equal(order.quote.totalToman,850000);assert.equal(order.quote.deliveryFeeToman,0);
 });

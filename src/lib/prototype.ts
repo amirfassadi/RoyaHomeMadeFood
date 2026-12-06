@@ -23,7 +23,7 @@ export function demoPaymentAllowed(country:string|null, method:DemoPayment) {
 }
 export const demoQuoteSchema = z.object({
   subtotalToman:z.number().int().nonnegative(),discountToman:z.number().int().nonnegative(),
-  deliveryFeeToman:z.number().int().nonnegative(),totalToman:z.number().int().positive(),
+  shippingPayment:z.literal('RECIPIENT_COD').optional(),deliveryFeeToman:z.number().int().nonnegative(),totalToman:z.number().int().positive(),
   pricing:pricedTotalsSchema.optional(),amountUsdCents:z.number().int().positive(),expiresAt:z.iso.datetime(),fingerprint:z.string(),
 });
 export type DemoQuote = z.infer<typeof demoQuoteSchema>;
@@ -31,7 +31,7 @@ export const demoDetailsSchema = z.object({
   name:z.string().trim().min(2).max(100), mobile:mobileSchema,
   destination:coordinatesSchema.optional(),address:z.string().trim().min(10).max(1000),notes:z.string().trim().max(1000),
   buyerEmail:z.union([z.literal(''),z.email().max(254)]),country:z.enum(['IR','TR','AE','DE','GB','US','CA','OTHER']),
-  zoneId:z.string().min(1),deliveryAt:z.iso.datetime(),deliverySlot:z.enum(['14–18','18–21']),
+  zoneId:z.string().min(1).optional(),deliveryAt:z.iso.datetime(),deliverySlot:z.enum(['14–18','18–21']),
   method:z.enum(['BANK_TRANSFER','CASH','DOMESTIC_CARD','USDC_BSC','BTC_LIGHTNING','PAYPAL']),
 }).superRefine((d,ctx)=>{
   if(overseas(d.country)&&!d.buyerEmail)ctx.addIssue({code:'custom',path:['buyerEmail'],message:'EMAIL'});
@@ -49,10 +49,10 @@ export const demoOrderSchema=z.object({
 export type DemoOrder=z.infer<typeof demoOrderSchema>;
 export type DemoZone={id:string;feeToman:number};
 export type DemoItem={productId:string;quantity:number};
-export function demoFingerprint(items:DemoItem[],zoneId:string,discountCode:string,country:string|null,revision?:string) {
+export function demoFingerprint(items:DemoItem[],zoneId:string|undefined,discountCode:string,country:string|null,revision?:string) {
   return JSON.stringify({items:[...items].sort((a,b)=>a.productId.localeCompare(b.productId)),zoneId,discountCode:discountCode.trim().toUpperCase(),country,...(revision?{pricingRevision:revision}:{})});
 }
-export function quoteDemo(catalog:CatalogView,items:DemoItem[],zone:DemoZone,discountCode:string,country:string|null,now=new Date(),pricing?:PricingSnapshot):DemoQuote {
+export function quoteDemo(catalog:CatalogView,items:DemoItem[],zone:DemoZone|null,discountCode:string,country:string|null,now=new Date(),pricing?:PricingSnapshot):DemoQuote {
   if(!catalog.isDemo)throw new Error('DEMO_ONLY');
   if(!items.length||items.length>30||new Set(items.map(i=>i.productId)).size!==items.length)throw new Error('CART');
   let subtotal=0;
@@ -64,25 +64,25 @@ export function quoteDemo(catalog:CatalogView,items:DemoItem[],zone:DemoZone,dis
   }
   const code=discountCode.trim().toUpperCase();
   if(code&&code!=='ROYA10')throw new Error('DISCOUNT');
-  const discount=code?Math.min(Math.floor(subtotal/10),100000):0,total=subtotal-discount+zone.feeToman;
+  const discount=code?Math.min(Math.floor(subtotal/10),100000):0,total=subtotal-discount;
   if(!Number.isSafeInteger(total)||total<=0||total>2147483647)throw new Error('AMOUNT');
   if(pricing){
     pricingSnapshotSchema.parse(pricing);
     const age=now.getTime()-Date.parse(pricing.asOf);
     if(pricing.currency!==currencyForCountry(country??'IR')||age < -60000||age>=FX_MAX_AGE)throw new Error('RATES_STALE');
   }
-  const priced=pricing?priceTotals(subtotal,discount,zone.feeToman,pricing):undefined;
-  const amountUsdCents=pricing?priceTotals(subtotal,discount,zone.feeToman,{...pricing,currency:'USD',unitsPerUsdMicros:FX_SCALE}).totalMinor:usdCents(total,SAMPLE_TOMAN_PER_USD);
-  return {subtotalToman:subtotal,discountToman:discount,deliveryFeeToman:zone.feeToman,totalToman:total,
+  const priced=pricing?priceTotals(subtotal,discount,0,pricing):undefined;
+  const amountUsdCents=pricing?priceTotals(subtotal,discount,0,{...pricing,currency:'USD',unitsPerUsdMicros:FX_SCALE}).totalMinor:usdCents(total,SAMPLE_TOMAN_PER_USD);
+  return {subtotalToman:subtotal,discountToman:discount,shippingPayment:'RECIPIENT_COD',deliveryFeeToman:0,totalToman:total,
     amountUsdCents,expiresAt:new Date(Math.min(now.getTime()+QUOTE_TTL_MS,pricing?Date.parse(pricing.asOf)+FX_MAX_AGE:Infinity)).toISOString(),
-    fingerprint:demoFingerprint(items,zone.id,code,country,pricing?.revision),...(priced?{pricing:priced}:{})};
+    fingerprint:demoFingerprint(items,zone?.id,code,country,pricing?.revision),...(priced?{pricing:priced}:{})};
 }
 export function makeDemoOrder(catalog:CatalogView,items:DemoItem[],details:DemoDetails,quote:DemoQuote,now=new Date(),id=crypto.randomUUID()):DemoOrder {
   const d=demoDetailsSchema.parse(details);
   if(!catalog.isDemo||!demoPaymentAllowed(d.country,d.method))throw new Error('DEMO_ONLY');
   if(new Date(quote.expiresAt).getTime()<=now.getTime())throw new Error('EXPIRED');
   if(quote.fingerprint!==demoFingerprint(items,d.zoneId,JSON.parse(quote.fingerprint).discountCode,d.country,quote.pricing?.snapshot.revision))throw new Error('QUOTE_CHANGED');
-  const verified=quoteDemo(catalog,items,{id:d.zoneId,feeToman:quote.deliveryFeeToman},JSON.parse(quote.fingerprint).discountCode,d.country,now,quote.pricing?.snapshot);
+  const verified=quoteDemo(catalog,items,d.zoneId?{id:d.zoneId,feeToman:quote.deliveryFeeToman}:null,JSON.parse(quote.fingerprint).discountCode,d.country,now,quote.pricing?.snapshot);
   for(const key of ['subtotalToman','discountToman','deliveryFeeToman','totalToman','amountUsdCents'] as const){if(verified[key]!==quote[key])throw new Error('QUOTE_CHANGED');}
   if(JSON.stringify(verified.pricing)!==JSON.stringify(quote.pricing))throw new Error('QUOTE_CHANGED');
   if(new Date(d.deliveryAt).getTime()<now.getTime()+24*60*60*1000)throw new Error('DELIVERY');

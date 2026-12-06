@@ -46,7 +46,7 @@ before(async()=>{
 });
 after(async()=>{
  // Delete only this suite's fixtures, in foreign-key order.
- const orders=await db.order.findMany({where:{deliveryZoneId:zone?.id??'never'},select:{id:true}}),ids=orders.map(o=>o.id);
+ const orders=await db.order.findMany({where:{items:{some:{productId:{in:productIds}}}},select:{id:true}}),ids=orders.map(o=>o.id);
  await db.cryptoPayment.deleteMany({where:{orderId:{in:ids}}});
  await db.paymentAttempt.deleteMany({where:{orderId:{in:ids}}});await db.order.deleteMany({where:{id:{in:ids}}});
  await db.productDailyUsage.deleteMany({where:{productId:{in:productIds}}});await db.product.deleteMany({where:{id:{in:productIds}}});
@@ -57,10 +57,10 @@ after(async()=>{
  if(zone)await db.deliveryZone.delete({where:{id:zone.id}});if(category)await db.category.delete({where:{id:category.id}});await db.$disconnect();
 });
 async function product(){const p=await db.product.create({data:{slug:`${prefix}-${randomUUID()}`,nameFa:'محصول آزمایشی',nameEn:'Test product',descriptionFa:'فقط آزمون',descriptionEn:'Only testing',categoryId:category.id,priceToman:100000,unit:'PIECE',priceBasisQuantity:1,minOrderQuantity:1,orderStepQuantity:1,stockQuantity:1,dailyCapacity:1,preparationMinutes:120}});productIds.push(p.id);const proofs=[];for(let n=0;n<3;n++){const id=randomUUID();checkoutChallengeIds.push(id);await db.checkoutMobileChallenge.create({data:{id,mobile:'09120000001',verifier:'0'.repeat(64),ready:true,verifiedAt:new Date(),expiresAt:new Date(Date.now()+300000),proofExpiresAt:new Date(Date.now()+1800000),proofHash:createHash('sha256').update('a'.repeat(64)).digest('hex')}});proofs.push({challengeId:id,token:'a'.repeat(64)});}return {...p,proofs};}
-function input(p:any,key=randomUUID()){return {mobileProof:p.proofs.shift(),items:[{productId:p.id,quantity:1}],zoneId:zone.id,discountCode:'',name:'Test buyer',mobile:'09120000001',address:'Integration test address',notes:'',locale:'fa' as const,paymentMethod:'CASH_ON_DELIVERY' as const,idempotencyKey:key,expectedTotal:101000};}
+function input(p:any,key=randomUUID()){return {mobileProof:p.proofs.shift(),items:[{productId:p.id,quantity:1}],destination:{lat:35.8,lng:51.5},discountCode:'',name:'Test buyer',mobile:'09120000001',address:'Integration test address',notes:'',locale:'fa' as const,paymentMethod:'CASH_ON_DELIVERY' as const,idempotencyKey:key,expectedTotal:100000};}
 test('PostgreSQL serializes the last stock/capacity unit and cancellation releases it once',async()=>{
  const p=await product(),results=await Promise.allSettled([placeOrder(input(p)),placeOrder(input(p))]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.filter(r=>r.status==='rejected').length,1);
- const order=(results.find(r=>r.status==='fulfilled') as PromiseFulfilledResult<any>).value;assert.equal(Number((await db.product.findUniqueOrThrow({where:{id:p.id}})).stockQuantity),0);assert.equal(order.userId,null);assert.equal(order.longestPreparationMinutes+order.zoneDeliveryMinutes,150);
+ const order=(results.find(r=>r.status==='fulfilled') as PromiseFulfilledResult<any>).value;assert.equal(Number((await db.product.findUniqueOrThrow({where:{id:p.id}})).stockQuantity),0);assert.equal(order.userId,null);assert.equal(order.longestPreparationMinutes+order.zoneDeliveryMinutes,120);
  await Promise.all([changeOrderStatus(order.id,'PENDING','CANCELLED',admin.id),changeOrderStatus(order.id,'PENDING','CANCELLED',admin.id)]);
  assert.equal(Number((await db.product.findUniqueOrThrow({where:{id:p.id}})).stockQuantity),1);assert.equal(Number((await db.productDailyUsage.findFirstOrThrow({where:{productId:p.id}})).quantity),0);assert.equal(await db.orderStatusHistory.count({where:{orderId:order.id,status:'CANCELLED'}}),1);
 });
@@ -86,7 +86,7 @@ test('PostgreSQL password signup supports unverified email-only and mobile-only 
  }
  for(let index=0;index<accounts.length;index++){
   const owner=accounts[index],other=accounts[1-index],recipientMobile=owner.mobile??contacts[index].recipientMobile;
-  const addressInput={title:'Integration home',recipientName:'Test recipient',mobile:recipientMobile,zoneId:zone.id,address:'Integration test building and unit',destination:null};
+  const addressInput={title:'Integration home',recipientName:'Test recipient',mobile:recipientMobile,address:'Integration test building and unit',destination:null};
   await saveCustomerAddress(owner.id,addressInput);
   const address=await db.customerAddress.findFirstOrThrow({where:{userId:owner.id}});
   await assert.rejects(()=>saveCustomerAddress(other.id,{...addressInput,id:address.id,title:'Not owned'}),/NOT_FOUND/);
@@ -113,10 +113,10 @@ test('contact read state is idempotent and stale announcement edits cannot overw
 
 test('crypto checkout snapshots USD, rejects stale pricing and cannot prepare or release an uncertain payment',async()=>{
  Object.assign(process.env,{ROYA_INTERNATIONAL_ENABLED:'1',BTCPAY_URL:'https://gateway.example',BTCPAY_STORE_ID:'store',BTCPAY_API_KEY:'test-only-api-key-0000',BTCPAY_WEBHOOK_SECRET:'test-only-webhook-secret'.repeat(2),ROYA_USD_RATE_TOMAN:'100000',ROYA_USD_RATE_EXPIRES_AT:'2099-01-01T00:00:00Z',NEXT_PUBLIC_SITE_URL:'https://shop.example'});
- const p=await product(),payload={...input(p),paymentMethod:'BTCPAY' as const,buyerEmail:'buyer@example.com',expectedUsdCents:101};
- await assert.rejects(()=>placeOrder({...payload,expectedUsdCents:100}),/PRICE_CHANGED/);
+ const p=await product(),payload={...input(p),paymentMethod:'BTCPAY' as const,buyerEmail:'buyer@example.com',expectedUsdCents:100};
+ await assert.rejects(()=>placeOrder({...payload,expectedUsdCents:101}),/PRICE_CHANGED/);
  const [a,b]=await Promise.all([placeOrder(payload),placeOrder(payload)]);assert.equal(a.id,b.id);assert.equal(a.userId,null);assert.equal(a.buyerEmail,'buyer@example.com');
- const payment=await db.cryptoPayment.findUniqueOrThrow({where:{orderId:a.id}});assert.equal(payment.amountUsdCents,101);assert.equal(payment.tomanPerUsd,100000);
+ const payment=await db.cryptoPayment.findUniqueOrThrow({where:{orderId:a.id}});assert.equal(payment.amountUsdCents,100);assert.equal(payment.tomanPerUsd,100000);
  await assert.rejects(()=>changeOrderStatus(a.id,'PENDING','PREPARING',admin.id),/PAYMENT_PENDING/);
  await db.cryptoPayment.update({where:{id:payment.id},data:{requestState:'UNKNOWN'}});
  await assert.rejects(()=>changeOrderStatus(a.id,'PENDING','CANCELLED',admin.id),/PAYMENT_PENDING/);
@@ -145,7 +145,7 @@ test('bank transfer saves active destinations per order, retries once and confir
   await assert.rejects(()=>confirmTransfer({...confirmation,amountToman:a.totalToman-1},admin.id),/PAYMENT_AMOUNT/);
   await Promise.all([confirmTransfer(confirmation,admin.id),confirmTransfer(confirmation,admin.id)]);
   const paid=await db.order.findUniqueOrThrow({where:{id:a.id}});
-  assert.equal(paid.paymentStatus,'PAID');assert.equal(paid.estimatedDeliveryAt.getTime()-paid.paymentConfirmedAt!.getTime(),150*60000);
+  assert.equal(paid.paymentStatus,'PAID');assert.equal(paid.estimatedDeliveryAt.getTime()-paid.paymentConfirmedAt!.getTime(),120*60000);
   assert.equal(await db.adminAudit.count({where:{targetId:a.id,action:'BANK_TRANSFER_CONFIRMED'}}),1);
   await changeOrderStatus(a.id,'PENDING','PREPARING',admin.id);
  }finally{
@@ -254,7 +254,7 @@ test('customer signup, address, short concurrent invoices, transfer report, admi
  const signed=await authorizeCustomer({challengeId:id,code});assert(signed);userIds.push(signed.id);
  assert.equal((await authorizeCustomerPassword({identifier:email,password}))?.id,signed.id);
  assert.equal((await db.user.findUniqueOrThrow({where:{id:signed.id}})).emailVerifiedAt,null);
- await saveCustomerAddress(signed.id,{title:'Home',recipientName:'Recipient',mobile,zoneId:zone.id,address:'Complete flow test address',destination:null});
+ await saveCustomerAddress(signed.id,{title:'Home',recipientName:'Recipient',mobile,address:'Complete flow test address',destination:null});
  const bank=await bankTransferDetails(),p1=await product(),p2=await product(),customer={id:signed.id,mobile,sessionVersion:signed.sessionVersion};
  const orders=await Promise.all([p1,p2].map(p=>placeOrder({...input(p),paymentMethod:'BANK_TRANSFER'},customer)));
  for(const o of orders){assert.match(o.trackingCode,/^\d{8}-\d{4,}$/);assert.equal(o.invoiceNumber,o.trackingCode);assert.equal(o.paymentReference,o.trackingCode.replace('-',''));}

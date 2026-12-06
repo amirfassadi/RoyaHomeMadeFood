@@ -13,7 +13,8 @@ export function LocationPicker({value,onChange,disabled=false,locale='fa',label}
   let disposed=false;
   import('leaflet').then(L=>{
    if(disposed||!host.current)return;
-   const instance=L.map(host.current,{scrollWheelZoom:false}).setView([35.7,51.4],12);
+   // The checkout can unmount immediately after selection; avoid delayed zoom callbacks.
+   const instance=L.map(host.current,{scrollWheelZoom:false,zoomAnimation:false}).setView([35.7,51.4],12);
    map.current=instance;
    let failed=0;
    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'})
@@ -31,7 +32,7 @@ export function LocationPicker({value,onChange,disabled=false,locale='fa',label}
    if(disposed||!map.current)return;
    if(marker.current)marker.current.setLatLng([value.lat,value.lng]);
    else marker.current=L.circleMarker([value.lat,value.lng],{radius:10,color:'#2B2B2B',fillColor:'#4A7C59',fillOpacity:1,weight:3}).addTo(map.current);
-   map.current.setView([value.lat,value.lng],Math.max(map.current.getZoom(),16));
+   map.current.setView([value.lat,value.lng],Math.max(map.current.getZoom(),16),{animate:false});
   });
   return()=>{disposed=true;};
  },[ready,value]);

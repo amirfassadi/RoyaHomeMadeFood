@@ -9,6 +9,12 @@ export const shippingEditSchema=shippingSettingsSchema.superRefine((value,ctx)=>
  if(!value.senderPhone)ctx.addIssue({code:'custom',path:['senderPhone'],message:'موبایل تحویل‌دهنده به پیک را وارد کنید.'});
 });
 export const defaultShippingSettings:ShippingSettings={enabled:false,markupPercent:1,origin:{lat:35.7,lng:51.4},originAddress:'',senderName:'',senderPhone:''};
-export const shippingSnapshotSchema=z.object({provider:z.literal('ALOPEYK'),destination:coordinatesSchema,origin:coordinatesSchema.optional(),courierFeeToman:z.number().int().nonnegative(),markupToman:z.number().int().nonnegative(),markupPercent:z.number().min(0).max(100),quotedAt:z.iso.datetime()});
+export const shippingSnapshotSchema=z.object({provider:z.enum(['ALOPEYK','MANUAL']),paymentMode:z.enum(['PREPAID','RECIPIENT_COD']).default('PREPAID'),destination:coordinatesSchema,origin:coordinatesSchema.optional(),courierFeeToman:z.number().int().nonnegative(),markupToman:z.number().int().nonnegative(),markupPercent:z.number().min(0).max(100),quotedAt:z.iso.datetime()});
 export const dispatchActionSchema=z.object({id:z.string().min(1).max(100)}).strict();
 export const dispatchReconcileSchema=dispatchActionSchema.extend({externalId:z.string().regex(/^[1-9]\d{0,14}$/)}).strict();
+
+// Missing policy means a legacy order; never charge its recipient again.
+export function shippingPaymentMode(snapshot:unknown){
+ const parsed=shippingSnapshotSchema.safeParse(snapshot);
+ return parsed.success?parsed.data.paymentMode:'PREPAID' as const;
+}

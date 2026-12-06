@@ -19,18 +19,18 @@ export async function dispatchReadyOrder(orderId:string,adminId:string){
   const setting=await tx.setting.findUnique({where:{key:'shipping'}});
   const config=shippingSettingsSchema.safeParse(setting?.value);
   const snapshot=shippingSnapshotSchema.safeParse(order.shippingSnapshot);
-  if(!config.success||!config.data.enabled||!config.data.originAddress||!config.data.senderName||!config.data.senderPhone||!snapshot.success)throw new ShopError('SHIPPING_SETUP',409);
-  // New orders preserve their quoted origin. Legacy orders need explicit migration/review.
+  if(!config.success||!config.data.enabled||!config.data.originAddress||!config.data.senderName||!config.data.senderPhone||!snapshot.success||snapshot.data.provider!=='ALOPEYK')throw new ShopError('SHIPPING_SETUP',409);
+  // New orders preserve their configured origin. Legacy orders need explicit migration/review.
   if(!snapshot.data.origin)throw new ShopError('SHIPPING_SETUP',409);
   const environment=courierEnvironment();
   if(environment!=='production')throw new ShopError('DELIVERY_ENVIRONMENT',409);
   if(config.data.origin.lat!==snapshot.data.origin.lat||config.data.origin.lng!==snapshot.data.origin.lng)throw new ShopError('SHIPPING_ORIGIN_CHANGED',409);
   const id=randomUUID();
-  const request=courierRequestSchema.parse({transport_type:'motorbike',has_return:false,cashed:false,addresses:[
+  const request=courierRequestSchema.parse({transport_type:'motorbike',has_return:false,cashed:snapshot.data.paymentMode==='RECIPIENT_COD',...(snapshot.data.paymentMode==='RECIPIENT_COD'?{pay_at_dest:true}:{}),addresses:[
    {type:'origin',...snapshot.data.origin,description:`${config.data.originAddress}\nROYA-DISPATCH:${id}`,person_fullname:config.data.senderName,person_phone:config.data.senderPhone},
    {type:'destination',...snapshot.data.destination,description:[order.address,order.deliveryNotes].filter(Boolean).join('\n'),person_fullname:order.customerName,person_phone:order.mobile}
   ]});
-  const quote=await alopeykQuote({...config.data,origin:snapshot.data.origin,markupPercent:0},snapshot.data.destination);
+  const quote=await alopeykQuote({...config.data,origin:snapshot.data.origin,markupPercent:0},snapshot.data.destination,snapshot.data.paymentMode==='RECIPIENT_COD');
   const dispatch=await tx.courierDispatch.create({data:{id,orderId,environment,requestedBy:adminId,requestSnapshot:request,quotedFeeToman:quote.courierFeeToman}});
   await audit(tx,adminId,'COURIER_READY_REQUESTED',orderId);
   return {dispatch,send:true};
@@ -56,7 +56,9 @@ export async function syncCourierOrder(orderId:string,adminId:string,externalId?
  if(!id)throw new ShopError('COURIER_REVIEW',409);
  if(externalId&&dispatch.externalId&&externalId!==dispatch.externalId)throw new ShopError('COURIER_REVIEW',409);
  const remote=await getCourier(id,dispatch.environment as 'sandbox'|'production');
- if(!dispatch.externalId&&!matchesCourier(remote,courierRequestSchema.parse(dispatch.requestSnapshot)))throw new ShopError('COURIER_REVIEW',409);
+ const request=courierRequestSchema.parse(dispatch.requestSnapshot);
+ if(request.pay_at_dest===true&&(!remote.cashed||!remote.pay_at_dest))throw new ShopError('COURIER_REVIEW',409);
+ if(!dispatch.externalId&&!matchesCourier(remote,request))throw new ShopError('COURIER_REVIEW',409);
  return saveCourier(dispatch.id,remote,adminId);
 }
 
