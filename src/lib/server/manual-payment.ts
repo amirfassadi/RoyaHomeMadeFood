@@ -56,5 +56,5 @@ export async function rejectTransfer(input:z.infer<typeof rejectTransferSchema>,
  if(order.transferReviewStatus==='REJECTED'){if(order.transferReviewReason===input.reason)return;throw new ShopError('CONFLICT',409);}
  if(order.transferReviewStatus!=='PENDING')throw new ShopError('TRANSITION',409);
  const now=new Date();await tx.order.update({where:{id:order.id},data:{transferReviewStatus:'REJECTED',transferReviewReason:input.reason,transferReviewedAt:now,...(order.status==='PENDING'&&order.inventoryReserved?{reservationExpiresAt:new Date(now.getTime()+3600000)}:{})}});
- await queuePaymentNotice(tx,order,report.reportedAt,input.reason);await audit(tx,adminId,'BANK_TRANSFER_REJECTED',order.id);
+ const notice=await queuePaymentNotice(tx,order,report.reportedAt,input.reason);await audit(tx,adminId,'BANK_TRANSFER_REJECTED',order.id);return {notificationStatus:notice?.status??null};
  });}
